@@ -51,13 +51,6 @@ section{padding:24px 0;border-bottom:1px solid var(--line)}
 </style>
 <main>
 <div>
-<section id="keysec">
-  <div class="step"><span>0</span><h2>Claude key</h2></div>
-  <div class="row"><input id="key" type="password" autocomplete="off" placeholder="sk-ant-…" style="flex:1 1 220px;font:16px Archivo,system-ui,sans-serif;min-height:44px;padding:0 12px;border:2px solid var(--ink);background:var(--soft);color:var(--ink);border-radius:0">
-  <button id="savekey">Save key</button></div>
-  <p class="note" id="ks">Paste a Claude API key from console.anthropic.com. It stays only in this browser on this device.</p>
-</section>
-<div id="keyok" class="note" hidden style="padding-top:16px">Claude key saved on this device · <button id="chkey" style="min-height:32px;padding:0 10px;font-size:14px">Change</button> <button id="mylink" style="min-height:32px;padding:0 10px;font-size:14px">Copy my personal link</button><br><span id="linknote"></span></div>
 <section>
   <div class="step"><span>1</span><h2>Questions</h2></div>
   <div class="row">
@@ -104,6 +97,9 @@ aside{--green:light-dark(#1a7f37,#3fb950)}
 #alist li.fc-ch{box-shadow:inset 4px 0 var(--red);background:color-mix(in srgb,var(--red) 7%,transparent)}
 .old{margin:2px 0 0;color:var(--red);text-decoration:line-through;font-size:15px}
 .tag{font-weight:700}.tag.ok{color:var(--green)}.tag.ch{color:var(--red)}
+#remote{margin:12px 0 0;padding:10px 12px;border-left:4px solid var(--red);background:var(--soft);font-size:15px}
+#remote b{font-weight:800}
+#remote i{display:block;color:var(--mute);margin-top:2px}
 .kh{margin:16px 0 4px;font-weight:700;font-size:14px;color:var(--mute)}
 .klist{list-style:none;margin:0;padding:0}
 .klist li{display:grid;grid-template-columns:3.2em minmax(0,1fr);gap:12px;padding:6px 0;border-bottom:1px solid var(--line)}
@@ -113,6 +109,7 @@ aside{--green:light-dark(#1a7f37,#3fb950)}
 </style>
 <aside>
   <div class="ahead"><h2>Answers</h2><span id="count"></span><button id="copy">Copy answers</button></div>
+  <p id="remote" hidden></p>
   <p id="busy"></p>
   <ol id="alist"></ol>
   <div id="keptwrap" hidden>
@@ -138,18 +135,14 @@ const ls=(k,v)=>{try{if(v===undefined)return localStorage.getItem(k);if(v===null
 function save(){ls('laf1',JSON.stringify({q:$('q').value,t:$('t').value,a:S.answers,el:S.el,lang:$('lang').value,kept:S.kept}))}
 function load(){try{const d=JSON.parse(ls('laf1')||'null');if(d){$('q').value=d.q||'';$('t').value=d.t||'';S.answers=d.a||{};S.el=d.el||0;S.kept=Array.isArray(d.kept)?d.kept:[];if(d.lang)$('lang').value=d.lang}}catch(e){}}
 
-let memKey='';const getKey=()=>ls('claude_key')||memKey;
-if(/^#k=/.test(location.hash)){const hk=decodeURIComponent(location.hash.slice(3)).trim();if(/^sk-ant-/.test(hk)){memKey=hk;ls('claude_key',hk)}}
-function showKey(){const has=!!getKey();$('keysec').hidden=has;$('keyok').hidden=!has}
-$('savekey').addEventListener('click',()=>{const k=$('key').value.trim();if(!/^sk-ant-/.test(k)){note('ks','That doesn’t look like a Claude API key (it starts with sk-ant-).');return}ls('claude_key',k);memKey=k;$('key').value='';showKey();if(ls('claude_key')!==k)$('keyok').firstChild.textContent='Key in use for this visit only — this browser isn’t letting the site save it (private window or blocked site data) · ';});
-$('mylink').addEventListener('click',()=>{const k=getKey();if(!k)return;const u=location.origin+location.pathname+'#k='+encodeURIComponent(k);navigator.clipboard.writeText(u).then(()=>{$('linknote').textContent='Copied. Bookmark or save this link and open the site with it from now on — no key needed. Keep it private: it contains your key.'}).catch(()=>{$('linknote').textContent=u})});
-$('chkey').addEventListener('click',()=>{ls('claude_key',null);memKey='';showKey();$('key').focus()});
 
+const WORKER='__WORKER_URL__';
+ls('claude_key',null);
 async function ask(content,model,max){
-  const key=getKey();if(!key)throw{message:'Add your Claude API key first (step 0).'};
-  const r=await fetch('https://api.anthropic.com/v1/messages',{method:'POST',headers:{'content-type':'application/json','x-api-key':key,'anthropic-version':'2023-06-01','anthropic-dangerous-direct-browser-access':'true'},body:JSON.stringify({model,max_tokens:max||1500,messages:[{role:'user',content}]})});
+  if(!/^https:/.test(WORKER))throw{message:'The site isn\u2019t connected to Claude yet.'};
+  const r=await fetch(WORKER,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({model,max_tokens:max||1500,messages:[{role:'user',content}]})});
   const j=await r.json().catch(()=>({}));
-  if(!r.ok){if(r.status===429||r.status===529)S.backoff=Date.now()+15000;if(r.status===401)throw{message:'Claude rejected the API key. Tap Change to fix it.'};throw{message:(j.error&&j.error.message)||('Claude error '+r.status)}}
+  if(!r.ok){if(r.status===429||r.status===529)S.backoff=Date.now()+15000;if(r.status===401)throw{message:'The Claude key stored in Cloudflare isn\u2019t working. Check the ANTHROPIC_API_KEY secret.'};if(r.status===403)throw{message:'The Claude connection refused this page.'};throw{message:(j.error&&j.error.message)||('Claude error '+r.status)}}
   const txt=(j.content||[]).filter(b=>b.type==='text').map(b=>b.text).join('');
   const a=txt.indexOf('{'),b=txt.lastIndexOf('}');if(a<0||b<a)throw{message:'Claude didn’t return a readable answer.'};
   return JSON.parse(txt.slice(a,b+1));
@@ -160,10 +153,10 @@ const errMsg=e=>(e&&e.message)||'Something went wrong. Try again.';
 function nums(){const out=[];for(const l of $('q').value.split('\n')){const m=l.match(/^\s*(?:Q\s*)?(\d{1,3})\s*[.):\-]/i);if(m&&!out.includes(+m[1]))out.push(+m[1])}return out}
 
 function render(fresh){
-  const ns=nums(),list=$('alist');list.textContent='';let filled=0;
+  const V=S.view,ns=V?V.ns:nums(),A=V?V.a:S.answers,list=$('alist');list.textContent='';let filled=0;
   if(!ns.length){const li=document.createElement('li');li.className='empty';li.textContent='Your questions will show here as numbered slots.';list.append(li)}
   for(const n of ns){
-    const a=S.answers[n],has=a&&a.answer;if(has)filled++;
+    const a=A[n],has=a&&a.answer;if(has)filled++;
     const li=document.createElement('li');li.className=(has?'on':'')+(fresh&&fresh.includes(n)?' new':'')+(has&&a.fc?' fc-'+(a.fc==='ok'?'ok':'ch'):'');
     const b=document.createElement('b');b.textContent=n;
     const d=document.createElement('div');
@@ -175,6 +168,7 @@ function render(fresh){
   }
   $('count').textContent=ns.length?filled+' of '+ns.length:'';
   renderKept();
+  publish();
 }
 function renderKept(){
   const w=$('kept');w.textContent='';$('keptwrap').hidden=!S.kept.length;
@@ -193,6 +187,7 @@ function shrink(file){return new Promise((res,rej)=>{const img=new Image();img.o
 
 $('photo').addEventListener('change',async e=>{
   const f=e.target.files&&e.target.files[0];if(!f)return;
+  leaveView();
   const th=$('thumb');th.src=URL.createObjectURL(f);th.hidden=false;
   note('qs','Reading the questions…');
   try{
@@ -206,10 +201,10 @@ $('photo').addEventListener('change',async e=>{
   }catch(err){note('qs',errMsg(err))}
   e.target.value='';
 });
-$('q').addEventListener('input',()=>{render();save()});
+$('q').addEventListener('input',()=>{leaveView();render();save()});
 
 async function check(final){
-  if(S.busy||!getKey())return;
+  if(S.busy||S.view)return;
   const t=$('t').value.trim(),ns=nums(),q=$('q').value.trim();
   if(!ns.length){if(final)note('ls','Add the questions first.');return}
   if(!t){if(final)note('ls','Nothing transcribed yet.');return}
@@ -253,10 +248,11 @@ Reply with JSON only, no other text: {"answers":[{"n":1,"answer":"...","evidence
 }
 
 function setGo(){const g=$('go');g.classList.toggle('live',S.listening);g.textContent=S.listening?'Stop':(S.el>0?'Resume listening':'Start listening')}
-setInterval(()=>{$('clock').textContent=fmt(elapsed())},500);
+setInterval(()=>{const V=S.view;$('clock').textContent=fmt(V?V.el+(V.live?(Date.now()-V.at)/1000:0):elapsed())},500);
 setInterval(()=>{
   if(S.manual&&Date.now()-S.lastInput>30000){S.el=elapsed();S.listening=false;S.manual=false;setGo();save()}
   if(Date.now()>S.backoff)check(false);
+  if(S.listening&&Date.now()-pubT>20000)publish(true);
 },5000);
 
 function appendFinal(text){
@@ -283,8 +279,8 @@ function startRec(){
 }
 
 $('go').addEventListener('click',()=>{
+  leaveView();
   if(S.listening){stopAll();return}
-  if(!getKey()){note('ls','Add your Claude API key first (step 0).');return}
   if(!SR){$('t').focus();note('ls',PHONE);return}
   if(!nums().length)note('ls','Tip: add the questions first so answers can fill in.');
   try{want=true;S.lastFinal='';startRec();S.startAt=Date.now()-S.el*1000;S.listening=true;setGo();note('ls','Listening — answers check every 5 seconds. Play the audio out loud.')}
@@ -294,12 +290,12 @@ $('lang').addEventListener('change',()=>{save();if(want&&rec)try{rec.stop()}catc
 $('now').addEventListener('click',()=>check(false));
 $('fin').addEventListener('click',()=>check(true));
 $('reset').addEventListener('click',()=>{
-  want=false;if(rec)try{rec.stop()}catch(e){}
+  leaveView();want=false;if(rec)try{rec.stop()}catch(e){}
   S.gen++;S.manual=false;S.listening=false;S.answers={};S.el=0;S.lastSent='';S.lastMark=-99;S.lastFinal='';$('t').value='';$('partial').textContent='';$('busy').textContent='';render();save();setGo();
   note('ls','Ready for the next recording. Questions kept.');
 });
 $('resetall').addEventListener('click',()=>{
-  want=false;if(rec)try{rec.stop()}catch(e){}
+  leaveView();want=false;if(rec)try{rec.stop()}catch(e){}
   const ns=nums(),items=ns.filter(n=>S.answers[n]&&S.answers[n].answer).map(n=>({n,a:S.answers[n].answer}));
   if(items.length)S.kept.push({t:new Date().toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'}),items});
   S.gen++;S.manual=false;S.listening=false;S.answers={};S.el=0;S.lastSent='';S.lastMark=-99;S.lastFinal='';
@@ -321,13 +317,47 @@ $('t').addEventListener('input',e=>{
   save();
 });
 $('copy').addEventListener('click',()=>{
-  const ns=nums();const cur=ns.map(n=>n+'. '+((S.answers[n]&&S.answers[n].answer)||'')).join('\n');
+  const V=S.view,ns=V?V.ns:nums(),A=V?V.a:S.answers;const cur=ns.map(n=>n+'. '+((A[n]&&A[n].answer)||'')).join('\n');
   const kept=S.kept.map((st,i)=>'Set '+(i+1)+'\n'+st.items.map(it=>it.n+'. '+it.a).join('\n')).join('\n\n');
   const txt=[kept,cur&&(kept?'Current\n':'')+cur].filter(Boolean).join('\n\n');
   navigator.clipboard.writeText(txt).then(()=>{$('copy').textContent='Copied';setTimeout(()=>$('copy').textContent='Copy answers',1500)}).catch(()=>{$('copy').textContent='Copy failed'});
 });
 
-load();render();setGo();showKey();$('clock').textContent=fmt(S.el);
+// ---- live sync between devices (via the ntfy.sh relay) ----
+const TOPIC='laf-Ow0JAjLKeIrdtgHL6UaY',RELAY='https://ntfy.sh/'+TOPIC,ME=Math.random().toString(36).slice(2,10);
+let pubT=0,pubTimer=null,lastSig='';
+function publish(force){
+  if(S.view)return;
+  const ns=nums();if(!ns.length&&!S.listening)return;
+  const a={};for(const n of ns){const x=S.answers[n];if(x&&x.answer)a[n]={answer:String(x.answer).slice(0,120),evidence:String(x.evidence||'').slice(0,120),at:x.at,fc:x.fc,prev:x.prev?String(x.prev).slice(0,120):undefined,sure:x.sure}}
+  const msg=$('busy').textContent.slice(0,140);
+  const sig=JSON.stringify({l:S.listening,ns,a,msg});
+  if(!force&&sig===lastSig)return;
+  const wait=6000-(Date.now()-pubT);
+  if(wait>0){clearTimeout(pubTimer);pubTimer=setTimeout(()=>publish(force),wait);return}
+  lastSig=sig;pubT=Date.now();
+  const body=JSON.stringify({from:ME,at:Date.now(),el:Math.round(elapsed()),live:S.listening,ns,a,msg,tail:$('t').value.slice(-160)});
+  fetch(RELAY,{method:'POST',body}).catch(()=>{});
+}
+function leaveView(){if(S.view){S.view=null;$('remote').hidden=true;render()}}
+function onRemote(p){
+  if(!p||p.from===ME||!Array.isArray(p.ns)||typeof p.a!=='object')return;
+  if(Date.now()-p.at>20*60000)return;
+  if(S.listening||S.busy)return;
+  if(S.view&&S.view.at>p.at)return;
+  S.view={ns:p.ns.map(Number),a:p.a,el:+p.el||0,live:!!p.live,at:+p.at};
+  const r=$('remote');r.hidden=false;r.textContent='';
+  const b=document.createElement('b');b.textContent=p.live?'Live from your other device \u00b7 listening':'From your other device \u00b7 stopped';r.append(b);
+  if(p.tail){const i=document.createElement('i');i.textContent='\u2026'+String(p.tail).replace(/\[\d+:\d\d\]\s*/g,'').slice(-120);r.append(i)}
+  $('busy').textContent=String(p.msg||'');
+  render();
+}
+try{
+  const es=new EventSource(RELAY+'/sse?since=20m');
+  es.onmessage=ev=>{let d,p;try{d=JSON.parse(ev.data)}catch(e){return}if(!d||d.event!=='message')return;try{p=JSON.parse(d.message)}catch(e){return}onRemote(p)};
+}catch(e){}
+
+load();render();setGo();$('clock').textContent=fmt(S.el);
 const av=$('avail');if(SR){av.textContent='Live listening ready';av.className='ok'}else{av.textContent='Use keyboard dictation';note('ls',PHONE)}
 }
 </script>
