@@ -76,6 +76,7 @@ section{padding:24px 0;border-bottom:1px solid var(--line)}
     <button id="now">Check now</button>
     <button id="fin">Final check</button>
     <button id="reset">New recording</button>
+    <button id="resetall">Reset all, keep answers</button>
   </div>
   <p id="partial"></p>
   <textarea id="t" placeholder="The live transcript appears here. You can also paste a transcript and press Check now."></textarea>
@@ -97,19 +98,28 @@ aside{padding:24px 0}
 #alist li.new{background:linear-gradient(90deg,color-mix(in srgb,var(--red) 14%,transparent),transparent);transition:background 2s}
 #alist .ev{margin:4px 0 0;font-size:14px;color:var(--mute)}
 #alist .empty{display:block;color:var(--mute);padding:18px 0}
+.kh{margin:16px 0 4px;font-weight:700;font-size:14px;color:var(--mute)}
+.klist{list-style:none;margin:0;padding:0}
+.klist li{display:grid;grid-template-columns:3.2em minmax(0,1fr);gap:12px;padding:6px 0;border-bottom:1px solid var(--line)}
+.klist b{font-stretch:112%;font-weight:800;font-size:20px;color:var(--red);text-align:right;font-variant-numeric:tabular-nums}
+.klist span{font-size:18px;font-weight:600}
 #busy{font-size:14px;color:var(--mute);min-height:1.4em;margin:8px 0 0}
 </style>
 <aside>
   <div class="ahead"><h2>Answers</h2><span id="count"></span><button id="copy">Copy answers</button></div>
   <p id="busy"></p>
   <ol id="alist"></ol>
+  <div id="keptwrap" hidden>
+    <div class="ahead" style="border-bottom-width:2px;margin-top:28px"><h2 style="font-size:22px">Kept answers</h2><button id="clearkept">Clear kept</button></div>
+    <div id="kept"></div>
+  </div>
 </aside>
 </main>
 
 <script>
 {
 const $=id=>document.getElementById(id);
-const S={answers:{},startAt:0,el:0,listening:false,busy:false,lastSent:'',backoff:0,lastMark:-99,manual:false,lastInput:0,lastFinal:''};
+const S={answers:{},startAt:0,el:0,listening:false,busy:false,lastSent:'',backoff:0,lastMark:-99,manual:false,lastInput:0,lastFinal:'',kept:[],gen:0};
 const SR=window.SpeechRecognition||window.webkitSpeechRecognition;
 const LIVE='claude-haiku-5-5',SMART='claude-sonnet-5-5';
 let rec=null,want=false;
@@ -119,8 +129,8 @@ const note=(id,m)=>{$(id).textContent=m};
 const PHONE='Live listening isn’t supported in this browser. Tap the transcript box, press the microphone key on your keyboard, and play the audio. Answers update every 5 seconds.';
 const ls=(k,v)=>{try{if(v===undefined)return localStorage.getItem(k);if(v===null)localStorage.removeItem(k);else localStorage.setItem(k,v)}catch(e){return null}};
 
-function save(){ls('laf1',JSON.stringify({q:$('q').value,t:$('t').value,a:S.answers,el:S.el,lang:$('lang').value}))}
-function load(){try{const d=JSON.parse(ls('laf1')||'null');if(d){$('q').value=d.q||'';$('t').value=d.t||'';S.answers=d.a||{};S.el=d.el||0;if(d.lang)$('lang').value=d.lang}}catch(e){}}
+function save(){ls('laf1',JSON.stringify({q:$('q').value,t:$('t').value,a:S.answers,el:S.el,lang:$('lang').value,kept:S.kept}))}
+function load(){try{const d=JSON.parse(ls('laf1')||'null');if(d){$('q').value=d.q||'';$('t').value=d.t||'';S.answers=d.a||{};S.el=d.el||0;S.kept=Array.isArray(d.kept)?d.kept:[];if(d.lang)$('lang').value=d.lang}}catch(e){}}
 
 let memKey='';const getKey=()=>ls('claude_key')||memKey;
 if(/^#k=/.test(location.hash)){const hk=decodeURIComponent(location.hash.slice(3)).trim();if(/^sk-ant-/.test(hk)){memKey=hk;ls('claude_key',hk)}}
@@ -156,6 +166,16 @@ function render(fresh){
     if(fresh&&fresh.includes(n))setTimeout(()=>li.classList.remove('new'),2500);
   }
   $('count').textContent=ns.length?filled+' of '+ns.length:'';
+  renderKept();
+}
+function renderKept(){
+  const w=$('kept');w.textContent='';$('keptwrap').hidden=!S.kept.length;
+  S.kept.forEach((set,i)=>{
+    const h=document.createElement('p');h.className='kh';h.textContent='Set '+(i+1)+' · saved '+set.t;w.append(h);
+    const ol=document.createElement('ol');ol.className='klist';
+    for(const it of set.items){const li=document.createElement('li');const b=document.createElement('b');b.textContent=it.n;const sp=document.createElement('span');sp.textContent=it.a;li.append(b,sp);ol.append(li)}
+    w.append(ol);
+  });
 }
 
 const EXTRACT=`This image shows a set of test questions (for example a listening test). Copy out every question exactly as printed, keeping the printed question numbers. For gap-fill items write each gap as ___ and keep the surrounding words; if the items sit in a form, table or notes, add the heading or row label to the question text so it makes sense alone. For multiple-choice items, list the options with their letters. Also copy the task instruction, such as the word limit.
@@ -186,7 +206,7 @@ async function check(final){
   if(!ns.length){if(final)note('ls','Add the questions first.');return}
   if(!t){if(final)note('ls','Nothing transcribed yet.');return}
   if(!final&&t===S.lastSent)return;
-  S.busy=true;S.lastSent=t;$('busy').textContent=final?'Final check: going over the whole recording…':'Checking the latest audio…';
+  const gen=S.gen;S.busy=true;S.lastSent=t;$('busy').textContent=final?'Final check: going over the whole recording…':'Checking the latest audio…';
   const cur={};for(const n of ns)if(S.answers[n]&&S.answers[n].answer)cur[n]=S.answers[n].answer;
   const prompt=`You are answering a listening test ${final?'after the recording has finished':'in real time while the recording is still playing'}. Below are the questions and the speech-to-text transcript ${final?'of the whole recording':'so far'}. Speech recognition makes mistakes, so work out what was most likely said, especially names spelled letter by letter and numbers.
 
@@ -206,6 +226,7 @@ Rules:
 Reply with JSON only, no other text: {"answers":[{"n":1,"answer":"...","evidence":"...","sure":true}]} listing every question answered so far.`;
   try{
     const r=await ask(prompt,final?SMART:LIVE,1500);
+    if(gen!==S.gen)return;
     const now=elapsed(),fresh=[];
     for(const a of (r&&Array.isArray(r.answers))?r.answers:[]){
       const n=+a.n,ans=a.answer==null?'':String(a.answer).trim();
@@ -263,8 +284,25 @@ $('now').addEventListener('click',()=>check(false));
 $('fin').addEventListener('click',()=>check(true));
 $('reset').addEventListener('click',()=>{
   want=false;if(rec)try{rec.stop()}catch(e){}
-  S.manual=false;S.listening=false;S.answers={};S.el=0;S.lastSent='';S.lastMark=-99;S.lastFinal='';$('t').value='';$('partial').textContent='';$('busy').textContent='';render();save();setGo();
+  S.gen++;S.manual=false;S.listening=false;S.answers={};S.el=0;S.lastSent='';S.lastMark=-99;S.lastFinal='';$('t').value='';$('partial').textContent='';$('busy').textContent='';render();save();setGo();
   note('ls','Ready for the next recording. Questions kept.');
+});
+$('resetall').addEventListener('click',()=>{
+  want=false;if(rec)try{rec.stop()}catch(e){}
+  const ns=nums(),items=ns.filter(n=>S.answers[n]&&S.answers[n].answer).map(n=>({n,a:S.answers[n].answer}));
+  if(items.length)S.kept.push({t:new Date().toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'}),items});
+  S.gen++;S.manual=false;S.listening=false;S.answers={};S.el=0;S.lastSent='';S.lastMark=-99;S.lastFinal='';
+  $('q').value='';$('t').value='';$('partial').textContent='';$('busy').textContent='';
+  const th=$('thumb');th.hidden=true;th.removeAttribute('src');
+  note('qs','Upload the next question photo.');
+  note('ls',items.length?'Everything reset. Your answers are kept in the answer sheet.':'Everything reset.');
+  render();save();setGo();
+});
+let clearArm=0;
+$('clearkept').addEventListener('click',()=>{
+  const b=$('clearkept');
+  if(Date.now()-clearArm>3000){clearArm=Date.now();b.textContent='Tap again to clear';setTimeout(()=>{b.textContent='Clear kept'},3000);return}
+  S.kept=[];clearArm=0;b.textContent='Clear kept';render();save();
 });
 $('t').addEventListener('input',e=>{
   S.lastInput=Date.now();
@@ -272,7 +310,9 @@ $('t').addEventListener('input',e=>{
   save();
 });
 $('copy').addEventListener('click',()=>{
-  const ns=nums();const txt=ns.map(n=>n+'. '+((S.answers[n]&&S.answers[n].answer)||'')).join('\n');
+  const ns=nums();const cur=ns.map(n=>n+'. '+((S.answers[n]&&S.answers[n].answer)||'')).join('\n');
+  const kept=S.kept.map((st,i)=>'Set '+(i+1)+'\n'+st.items.map(it=>it.n+'. '+it.a).join('\n')).join('\n\n');
+  const txt=[kept,cur&&(kept?'Current\n':'')+cur].filter(Boolean).join('\n\n');
   navigator.clipboard.writeText(txt).then(()=>{$('copy').textContent='Copied';setTimeout(()=>$('copy').textContent='Copy answers',1500)}).catch(()=>{$('copy').textContent='Copy failed'});
 });
 
