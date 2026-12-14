@@ -57,7 +57,7 @@ section{padding:24px 0;border-bottom:1px solid var(--line)}
   <button id="savekey">Save key</button></div>
   <p class="note" id="ks">Paste a Claude API key from console.anthropic.com. It stays only in this browser on this device.</p>
 </section>
-<div id="keyok" class="note" hidden style="padding-top:16px">Claude key saved on this device · <button id="chkey" style="min-height:32px;padding:0 10px;font-size:14px">Change</button></div>
+<div id="keyok" class="note" hidden style="padding-top:16px">Claude key saved on this device · <button id="chkey" style="min-height:32px;padding:0 10px;font-size:14px">Change</button> <button id="mylink" style="min-height:32px;padding:0 10px;font-size:14px">Copy my personal link</button><br><span id="linknote"></span></div>
 <section>
   <div class="step"><span>1</span><h2>Questions</h2></div>
   <div class="row">
@@ -123,8 +123,10 @@ function save(){ls('laf1',JSON.stringify({q:$('q').value,t:$('t').value,a:S.answ
 function load(){try{const d=JSON.parse(ls('laf1')||'null');if(d){$('q').value=d.q||'';$('t').value=d.t||'';S.answers=d.a||{};S.el=d.el||0;if(d.lang)$('lang').value=d.lang}}catch(e){}}
 
 let memKey='';const getKey=()=>ls('claude_key')||memKey;
+if(/^#k=/.test(location.hash)){const hk=decodeURIComponent(location.hash.slice(3)).trim();if(/^sk-ant-/.test(hk)){memKey=hk;ls('claude_key',hk)}}
 function showKey(){const has=!!getKey();$('keysec').hidden=has;$('keyok').hidden=!has}
 $('savekey').addEventListener('click',()=>{const k=$('key').value.trim();if(!/^sk-ant-/.test(k)){note('ks','That doesn’t look like a Claude API key (it starts with sk-ant-).');return}ls('claude_key',k);memKey=k;$('key').value='';showKey();if(ls('claude_key')!==k)$('keyok').firstChild.textContent='Key in use for this visit only — this browser isn’t letting the site save it (private window or blocked site data) · ';});
+$('mylink').addEventListener('click',()=>{const k=getKey();if(!k)return;const u=location.origin+location.pathname+'#k='+encodeURIComponent(k);navigator.clipboard.writeText(u).then(()=>{$('linknote').textContent='Copied. Bookmark or save this link and open the site with it from now on — no key needed. Keep it private: it contains your key.'}).catch(()=>{$('linknote').textContent=u})});
 $('chkey').addEventListener('click',()=>{ls('claude_key',null);memKey='';showKey();$('key').focus()});
 
 async function ask(content,model,max){
